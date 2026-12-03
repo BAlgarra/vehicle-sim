@@ -140,6 +140,12 @@ class Sim:
         self.release(name)
         self.step()
 
+    def press_once(self, name):
+        """A key press lasting one frame (for R and Esc)."""
+        self.hold(name)
+        self.step()
+        self.release(name)
+
     # ---- measurements
 
     def distance_to(self, x, y):
