@@ -20,7 +20,7 @@ from display import Display
 from vehicle import Vehicle
 
 # Pick one: 'car', 'boat', 'drone' or 'submarine'.
-VEHICLE_TYPE = "boat"
+VEHICLE_TYPE = "submarine"
 
 # Tuning values
 WALL_MARGIN = 30.0        # distance kept between the vehicle and the world edge
@@ -83,7 +83,6 @@ def distance_to_wall(x, y, dx, dy):
 def limit_for_walls(throttle, x, y, heading, speed):
     """Reduce the throttle when the vehicle is too fast to stop before a wall.
 
-    Only the throttle is changed. Steering is left to the caller.
 
     Args:
         throttle: Requested throttle, from -1 to 1.
@@ -161,7 +160,7 @@ class Controller:
         # Manual input always wins over a click
         if self._keys_held():
             return
-        # A point in the margin could never be reached, so move it inside
+        # Force invalid coordinates inside the margin
         point = clamp_point(x, y)
         if self.display.keys.is_down("shift") and self.queue:
             # Shift-click adds a waypoint to the current trip
@@ -172,7 +171,8 @@ class Controller:
             self.queue.append(point)
             self.mode = AUTOPILOT
             self.backing_out = False
-        self._sync_target()
+        # Point autopilot and marker coordinates to front of the queue, or clear them if the queue is empty
+        self._sync_destination()
 
     def on_frame(self, dt):
         """Run one frame: choose the controls, move the vehicle, then draw and report.
@@ -182,8 +182,8 @@ class Controller:
         """
         self.clock += dt
         # Read the user's input and update the mode
-        edges = self._read_new_presses()
-        self._update_mode(edges)
+        new_presses = self._read_new_presses()
+        self._update_mode(new_presses)
         self._watch_for_stuck(dt)
         # Choose the controls, then let the wall safety limit the throttle
         throttle, steering = self._intended_controls()
@@ -213,21 +213,21 @@ class Controller:
         Returns:
             A dict mapping "r" and "escape" to True on the frame the key goes down.
         """
-        edges = {}
+        new_presses = {}
         for name in ("r", "escape"):
             down = self.display.keys.is_down(name)
-            edges[name] = down and not self._prev_down.get(name, False)
+            new_presses[name] = down and not self._prev_down.get(name, False)
             self._prev_down[name] = down
-        return edges
+        return new_presses
 
-    def _update_mode(self, edges):
+    def _update_mode(self, new_presses):
         """Change the mode based on the keys.
 
         Args:
-            edges: New key presses from _read_new_presses.
+            new_presses: New key presses from _read_new_presses.
         """
         # Esc cancels the trip
-        if edges["escape"]:
+        if new_presses["escape"]:
             self._cancel_trip()
 
         # Holding a direction key means manual; letting go pauses any trip
@@ -237,7 +237,7 @@ class Controller:
             self.mode = PAUSED if self.queue else IDLE
 
         # R resumes a paused trip
-        if self.mode == PAUSED and edges["r"]:
+        if self.mode == PAUSED and new_presses["r"]:
             self.mode = AUTOPILOT
 
         # Backing off is only done under autopilot
@@ -262,7 +262,7 @@ class Controller:
         if self.stuck_time > STUCK_TIMEOUT:
             self.stuck_time = 0.0
             self.queue.clear()
-            self._sync_target()
+            self._sync_destination()
             self.mode = IDLE
             self.notice = "Stuck against the walls - trip cancelled. Drive out by hand."
             self.notice_until = self.clock + NOTICE_SECONDS
@@ -271,13 +271,13 @@ class Controller:
         """Drop the queue and marker, braking to a stop if the autopilot was driving."""
         was = self.mode
         self.queue.clear()
-        self._sync_target()
+        self._sync_destination()
         if was == AUTOPILOT:
             self.mode = STOPPING
         elif was == PAUSED:
             self.mode = IDLE
 
-    def _sync_target(self):
+    def _sync_destination(self):
         """Point the autopilot and the marker at the front of the queue, or clear them."""
         if self.queue:
             x, y = self.queue[0]
@@ -313,7 +313,7 @@ class Controller:
         # Reached the current waypoint: move on to the next one
         if self.autopilot.has_arrived(vehicle.x, vehicle.y):
             self.queue.popleft()
-            self._sync_target()
+            self._sync_destination()
             if not self.queue:
                 # That was the last waypoint, so brake to a stop
                 self.mode = STOPPING
